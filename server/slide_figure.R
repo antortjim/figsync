@@ -20,10 +20,13 @@ FIG <- "figures"
 if (mode == "render") dir.create(args[3], recursive = TRUE, showWarnings = FALSE)
 if (!"theme" %in% names(jobs)) jobs[, theme := "prism"]
 jobs[is.na(theme) | theme == "", theme := "prism"]
+HAS_GGTEXT <- requireNamespace("ggtext", quietly = TRUE)
+# strip labels and titles as markdown (e.g. <i>tim</i>), as paper/setup.R FIGURE_THEME draws them
+md_text <- function(size, face = NULL) if (HAS_GGTEXT) ggtext::element_markdown(size = size, face = face) else element_text(size = size, face = face)
 set_font <- function(gg, size) {  # force one size on every text element (the plot's own sizes included)
-  el <- element_text(size = size)
-  th <- theme(text = el, axis.text = el, axis.title = el, strip.text = el, legend.text = el, legend.title = el,
-              plot.title = el, plot.subtitle = el, plot.caption = el)
+  el <- element_text(size = size); md <- md_text(size)
+  th <- theme(text = el, axis.text = el, axis.title = el, strip.text = md, strip.text.x = md, strip.text.y = md, legend.text = el, legend.title = el,
+              plot.title = md, plot.subtitle = el, plot.caption = el)
   tryCatch(gg & th, error = function(e) gg & theme(text = el))
 }
 
@@ -78,7 +81,7 @@ for (i in seq_len(nrow(jobs))) {
           base <- if (is.na(j$font)) 12 else j$font
           plain <- element_text(size = base, face = "plain")
           theme_set(switch(j$theme,
-            prism = theme_prism(base_size = base) + theme(text = plain, axis.text = plain, axis.title = plain, strip.text = plain),
+            prism = theme_prism(base_size = base) + theme(text = plain, axis.text = plain, axis.title = plain, strip.text = md_text(base, "plain"), strip.text.x = md_text(base, "plain"), strip.text.y = md_text(base, "plain"), plot.title = md_text(base, "plain")),
             prism_bold = theme_prism(base_size = base) + theme(text = element_text(size = base)),
             theme_gray(base_size = base)))
           if (!is.na(j$font)) gg <- set_font(gg, j$font)

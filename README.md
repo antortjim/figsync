@@ -26,10 +26,19 @@ The deck is the presentation open in PowerPoint, or the file given with `-Pptx <
 | `figsync set -Font 10` | Change the font size of the figures selected in PowerPoint, then update (`-NoFont`: back to the figure's own sizes) |
 | `figsync set -Theme prism_bold` | Theme for `.rds` figures: `prism` (default, plain text), `prism_bold`, `none` (ggplot default) |
 | `figsync set -Dpi 600` / `-TrimTop 0.1` | Resolution; fraction cut from the top of svg/png figures |
+| `figsync set -Figure topic/new_name` | Point the selected picture at another server figure (replaces what it shows, in the same box) |
 | `figsync add -Figure topic/name [-Font 12]` | Insert a new figure on the current slide, tagged and drawn |
 | `figsync tag -Figure topic/name` | Link a picture already on a slide to a server figure |
+| `figsync info` | Show the server figure and settings of the selected picture(s) |
 
 Figure names are paths under the server's `figures/` folder, without extension.
+
+`set`, `tag` and `info` act on the pictures selected in PowerPoint, or, with `-From topic/name`, on every picture
+currently linked to that figure (limit with `-Slide`):
+
+```
+figsync set -From synchrony_wt/coupling_lags -Figure synchrony_wt/coupling_lags_ZT6-11
+```
 
 ## How it works
 

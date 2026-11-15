@@ -12,13 +12,19 @@ Commands (the deck is the presentation open in PowerPoint, or -Pptx <file>):
   figsync tag  -Figure topic/name          tag the selected picture(s) with a cv3 figure (next update renders it)
   figsync set  [-Font 12 | -NoFont] [-Theme prism|prism_bold|none] [-Dpi 300] [-TrimTop 0.1] [-Figure topic/name]
                                           change the tags of the selected picture(s), then run update
+               -Figure topic/new_name      points the picture at another cv3 figure (replaces what it shows)
   figsync list                             show the tagged figures and whether they are up to date
+  figsync info                             show the cv3 figure and settings of the selected picture(s)
+
+Which pictures `set` and `tag` change: the ones selected in PowerPoint, or with -From topic/name every picture
+currently linked to that figure (limit with -Slide), e.g.
+  figsync set -From synchrony_wt/coupling_lags -Figure synchrony_wt/coupling_lags_ZT6-11
 
 Workflow: drag a figure's box to the size you want (stretching is fine), then `figsync update`.
 Figure paths are relative to cv3 scripts/figures/, without extension.
 #>
 param(
-  [Parameter(Position = 0)][ValidateSet("update", "add", "tag", "set", "list")][string]$Command = "update",
+  [Parameter(Position = 0)][ValidateSet("update", "add", "tag", "set", "list", "info")][string]$Command = "update",
   [string]$Pptx,
   [int[]]$Slide,
   [string]$Figure,
@@ -27,6 +33,7 @@ param(
   [int]$Dpi = 0,
   [double]$TrimTop = -1,
   [ValidateSet("", "prism", "prism_bold", "none")][string]$Theme = "",
+  [string]$From,
   [switch]$Force
 )
 $ErrorActionPreference = "Stop"
@@ -62,8 +69,15 @@ function Get-Tag($shape, $name) { $v = $shape.Tags.Item($name); if ($v) { return
 function Set-Tag($shape, $name, $value) { $shape.Tags.Delete($name); if ("$value" -ne "") { $shape.Tags.Add($name, "$value") } }
 function Get-Selected($deck) {
   $sel = $deck.App.ActiveWindow.Selection
-  if ($sel.Type -ne 2) { throw "Select the picture(s) in PowerPoint first" }
+  if ($sel.Type -ne 2) { throw "Select the picture(s) in PowerPoint first, or name them with -From topic/name" }
   return @($sel.ShapeRange)
+}
+function Get-Targets($deck) {  # pictures that set/tag change: linked to -From (within -Slide), else the selection
+  if (-not $From) { return Get-Selected $deck }
+  $src = $From -replace "\.(png|svg|rds)$", ""
+  $found = @(Get-Tagged $deck.Pres | Where-Object { (Get-Tag $_.Shape "FIG_SRC") -eq $src } | ForEach-Object { $_.Shape })
+  if ($found.Count -eq 0) { throw "No picture linked to $src$(if ($Slide) { " on slide(s) $($Slide -join ',')" })" }
+  return $found
 }
 function Get-Tagged($pres) {
   $out = @()
@@ -191,13 +205,23 @@ $deck = Get-Deck
 try {
   switch ($Command) {
     "list"   { Sync-Figures $deck -ListOnly }
+    "info" {
+      foreach ($sh in (Get-Targets $deck)) {
+        $src = Get-Tag $sh "FIG_SRC"
+        if ($src -eq "") { Write-Host "$($sh.Name): not linked to a cv3 figure"; continue }
+        $sp = Get-Spec $sh
+        Write-Host ("{0}`n  cv3:   {1}/figures/{2}  (drawn from {3})`n  box:   {4} x {5} mm`n  font:  {6}   theme: {7}   dpi: {8}   trim top: {9}" -f `
+          $sh.Name, $RemoteScripts, $src, $(if (Get-Tag $sh "FIG_KIND") { Get-Tag $sh "FIG_KIND" } else { "not drawn yet" }),
+          $sp.Wmm, $sp.Hmm, $(if ($sp.Font -eq "NA") { "figure's own" } else { "$($sp.Font) pt" }), $sp.Theme, $sp.Dpi, $sp.Trim)
+      }
+    }
     "update" { Sync-Figures $deck }
     "tag" {
       if (-not $Figure) { throw "tag needs -Figure topic/name" }
-      foreach ($sh in (Get-Selected $deck)) { Set-SpecTags $sh; Set-Tag $sh "FIG_STATE" ""; $script:Changed++; Write-Host "tagged $($sh.Name): $Figure" }
+      foreach ($sh in (Get-Targets $deck)) { Set-SpecTags $sh; Set-Tag $sh "FIG_STATE" ""; $script:Changed++; Write-Host "tagged $($sh.Name): $Figure" }
     }
     "set" {
-      foreach ($sh in (Get-Selected $deck)) {
+      foreach ($sh in (Get-Targets $deck)) {
         if ((Get-Tag $sh "FIG_SRC") -eq "" -and -not $Figure) { Write-Warning "$($sh.Name) has no figure tag (use -Figure)"; continue }
         Set-SpecTags $sh; $script:Changed++; Write-Host "updated tags of $($sh.Name)"
       }
