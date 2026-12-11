@@ -19,6 +19,10 @@ scp C:\GBW_MyDownloads\figsync\tutorial\make_demo_figures.R cv3:/tmp/
 ssh cv3 "cd <folder> && ~/mambaforge/envs/R42/bin/Rscript /tmp/make_demo_figures.R"
 ```
 
+The first line only copies the R script to `/tmp` on cv3, as a temporary place to run it from. The figures go where
+the `cd` points: the script writes to the relative path `figures/figsync_demo/`, so they end up in
+`<folder>/figures/figsync_demo/`, which is where figsync looks (see [How figsync finds a figure](#how-figsync-finds-a-figure)).
+
 This makes `figures/figsync_demo/` with:
 
 | Figure | Files | Purpose |
@@ -43,6 +47,52 @@ figure it shows, in hidden tags that are saved in the `.pptx`.
 
 To link a picture that is already on a slide, select it and run `figsync tag -Figure topic/name`, then
 `figsync update`.
+
+### How figsync finds a figure
+
+figsync does not search for figures. It has one server and one folder in its settings, and it builds the path from
+them:
+
+1. **Server and folder.** `figsync.config`, next to `figsync.ps1` and written by `install.cmd`, says where to look:
+
+   ```
+   RemoteHost = cv3
+   RemoteScripts = /flyhostel_data/analysis/scripts
+   RemoteR = ~/mambaforge/envs/R42/bin/Rscript
+   ```
+
+   `cv3` is an ssh alias. Windows' ssh looks it up in `C:\Users\<you>\.ssh\config` (address and user name) and logs in
+   with your key, so no password is asked.
+
+2. **The picture remembers its figure.** `add` stores `figsync_demo/sleep_by_zt` in a hidden tag on the picture. The
+   name is only a path relative to the folder: it never says which server.
+
+3. **figsync asks the server.** It writes a job list (figure name, box size in mm, font, dpi), copies it to a
+   temporary folder `/tmp/figsync_xxxx/` on cv3, and runs:
+
+   ```
+   ssh cv3 "cd /flyhostel_data/analysis/scripts && Rscript tools/slide_figure.R check /tmp/figsync_xxxx/jobs.tsv"
+   ```
+
+4. **The server script picks the file.** `tools/slide_figure.R` puts `figures/` in front of the name and takes the
+   first file that exists. The path is relative to the folder of the `cd`:
+
+   ```
+   figures/figsync_demo/sleep_by_zt.rds        <- the saved ggplot: redrawn at the box size
+   figures/figsync_demo/sleep_by_zt.svg.rds
+   figures/figsync_demo/sleep_by_zt.svg        <- otherwise the image, only scaled
+   figures/figsync_demo/sleep_by_zt.png
+   ```
+
+   It also reports the file's modification time, which is how `update` notices new data.
+
+5. **Draw and swap.** The same script, in `render` mode, draws a PNG at the box size. figsync copies it back to the
+   laptop, puts it in the box with the same tags, and deletes the temporary folder on cv3.
+
+`/tmp` only holds these temporary jobs and images, never your figures. A figure must be at
+`<RemoteScripts>/figures/<name>.rds` (or `.svg`/`.png`) on `<RemoteHost>`. To use another project folder or server,
+change `figsync.config`, or run `install.cmd` again. That folder needs its own `tools/slide_figure.R`, which the
+installer offers to copy there.
 
 ## 2. Resize: the text keeps its size
 
