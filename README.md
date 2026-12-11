@@ -24,7 +24,8 @@ The deck is the presentation open in PowerPoint, or the file given with `-Pptx <
 | `figsync update [-Slide 3,7] [-Force]` | Redraw the figures whose box, settings or server source changed (`-Force`: all) |
 | `figsync list` | Show each figure, whether it is drawn from `.rds` or svg, and whether it is up to date |
 | `figsync set -Font 10` | Change the font size of the figures selected in PowerPoint, then update (`-NoFont`: back to the figure's own sizes) |
-| `figsync set -Theme prism_bold` | Theme for `.rds` figures: `prism` (default, plain text), `prism_bold`, `none` (ggplot default) |
+| `figsync set -TextScale 1.2` | Every text of the selected `.rds` figures, annotations such as n = x included, 1.2 times larger (points and lines unchanged; `1`: as is) |
+| `figsync set -Theme prism_bold` | Theme for `.rds` figures: `prism` (default, plain text), `prism_bold`, `none` (ggplot default); `image`: show the svg/png as it is even when there is an `.rds` |
 | `figsync set -Dpi 600` / `-TrimTop 0.1` | Resolution; fraction cut from the top of svg/png figures |
 | `figsync set -Figure topic/new_name` | Point the selected picture at another server figure (replaces what it shows, in the same box) |
 | `figsync add -Figure topic/name [-Font 12]` | Insert a new figure on the current slide, tagged and drawn |
@@ -34,10 +35,11 @@ The deck is the presentation open in PowerPoint, or the file given with `-Pptx <
 Figure names are paths under the server's `figures/` folder, without extension.
 
 `set`, `tag` and `info` act on the pictures selected in PowerPoint, or, with `-From topic/name`, on every picture
-currently linked to that figure (limit with `-Slide`):
+currently linked to that figure, or, with `-All`, on every linked picture (limit both with `-Slide`):
 
 ```
 figsync set -From synchrony_wt/coupling_lags -Figure synchrony_wt/coupling_lags_ZT6-11
+figsync set -All -TextScale 1.2
 ```
 
 ## How it works
@@ -74,8 +76,14 @@ Two things to keep in mind:
 `element_markdown`), plus Inkscape for svg figures. Copy `server/slide_figure.R` to `tools/slide_figure.R` in the
 folder that contains `figures/`.
 
-**Windows laptop:** PowerPoint, Windows PowerShell 5.1, and OpenSSH (`ssh`/`scp`) with key-based login to the server.
-Edit the configuration block at the top of `figsync.ps1`:
+**Windows laptop:** put the folder in `C:\GBW_MyDownloads\figsync` and double-click `install.cmd`. It checks
+PowerPoint and OpenSSH, sets up key-based ssh login, checks the server side, writes `figsync.config` and adds `figsync`
+to your PATH. No admin rights are needed. Step by step: [INSTALL.md](INSTALL.md). To learn the tool:
+[tutorial/TUTORIAL.md](tutorial/TUTORIAL.md).
+
+Manual setup: PowerPoint, Windows PowerShell 5.1, and OpenSSH (`ssh`/`scp`) with key-based login to the server.
+Put your settings in `figsync.config` next to `figsync.ps1` (one `Name = value` per line), or edit the defaults at the
+top of `figsync.ps1`:
 
 ```powershell
 $RemoteHost = "cv3"                                  # ssh host (alias in ~/.ssh/config)

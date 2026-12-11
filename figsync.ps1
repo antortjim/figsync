@@ -10,14 +10,15 @@ Commands (the deck is the presentation open in PowerPoint, or -Pptx <file>):
   figsync add  -Figure synchrony_wt/coupling_lag0 [-Font 12] [-Slide 5]
                                           insert a new figure on the current (or given) slide and render it
   figsync tag  -Figure topic/name          tag the selected picture(s) with a cv3 figure (next update renders it)
-  figsync set  [-Font 12 | -NoFont] [-Theme prism|prism_bold|none] [-Dpi 300] [-TrimTop 0.1] [-Figure topic/name]
+  figsync set  [-Font 12 | -NoFont] [-TextScale 1.2] [-Theme prism|prism_bold|none|image] [-Dpi 300] [-TrimTop 0.1] [-Figure topic/name]
                                           change the tags of the selected picture(s), then run update
                -Figure topic/new_name      points the picture at another cv3 figure (replaces what it shows)
+               -TextScale 1.2              every text of the figure (annotations such as n = x too) 1.2 times larger (.rds only; 1 = as is)
   figsync list                             show the tagged figures and whether they are up to date
   figsync info                             show the cv3 figure and settings of the selected picture(s)
 
 Which pictures `set` and `tag` change: the ones selected in PowerPoint, or with -From topic/name every picture
-currently linked to that figure (limit with -Slide), e.g.
+currently linked to that figure, or with -All every linked picture (limit both with -Slide), e.g.
   figsync set -From synchrony_wt/coupling_lags -Figure synchrony_wt/coupling_lags_ZT6-11
 
 Workflow: drag a figure's box to the size you want (stretching is fine), then `figsync update`.
@@ -32,8 +33,10 @@ param(
   [switch]$NoFont,
   [int]$Dpi = 0,
   [double]$TrimTop = -1,
-  [ValidateSet("", "prism", "prism_bold", "none")][string]$Theme = "",
+  [ValidateSet("", "prism", "prism_bold", "none", "image")][string]$Theme = "",
   [string]$From,
+  [switch]$All,
+  [double]$TextScale = [double]::NaN,
   [switch]$Force
 )
 $ErrorActionPreference = "Stop"
@@ -43,9 +46,18 @@ $RemoteHost = "cv3"
 $RemoteScripts = "/flyhostel_data/analysis/scripts"
 $RemoteR = "~/mambaforge/envs/R42/bin/Rscript"
 $DefaultDpi = 300
+# figsync.config next to this script (written by install.cmd) overrides these, one "Name = value" per line
+$ConfigFile = Join-Path $PSScriptRoot "figsync.config"
+if (Test-Path $ConfigFile) {
+  $cfg = (Get-Content -Raw $ConfigFile) -replace "\\", "\\\\" | ConvertFrom-StringData
+  if ($cfg.RemoteHost) { $RemoteHost = $cfg.RemoteHost }
+  if ($cfg.RemoteScripts) { $RemoteScripts = $cfg.RemoteScripts }
+  if ($cfg.RemoteR) { $RemoteR = $cfg.RemoteR }
+  if ($cfg.DefaultDpi) { $DefaultDpi = [int]$cfg.DefaultDpi }
+}
 # -----------------------
 
-$TagNames = "FIG_SRC", "FIG_FONT", "FIG_DPI", "FIG_TRIM", "FIG_THEME", "FIG_STATE", "FIG_KIND"
+$TagNames = "FIG_SRC", "FIG_FONT", "FIG_DPI", "FIG_TRIM", "FIG_THEME", "FIG_TSCALE", "FIG_STATE", "FIG_KIND"
 
 function Get-Deck {
   $app = $null
@@ -73,6 +85,7 @@ function Get-Selected($deck) {
   return @($sel.ShapeRange)
 }
 function Get-Targets($deck) {  # pictures that set/tag change: linked to -From (within -Slide), else the selection
+  if ($All) { return @(Get-Tagged $deck.Pres | ForEach-Object { $_.Shape }) }
   if (-not $From) { return Get-Selected $deck }
   $src = $From -replace "\.(png|svg|rds)$", ""
   $found = @(Get-Tagged $deck.Pres | Where-Object { (Get-Tag $_.Shape "FIG_SRC") -eq $src } | ForEach-Object { $_.Shape })
@@ -88,18 +101,23 @@ function Get-Tagged($pres) {
   return $out
 }
 function Get-Spec($sh) {
-  $dpiTag = Get-Tag $sh "FIG_DPI"; $trimTag = Get-Tag $sh "FIG_TRIM"; $fontTag = Get-Tag $sh "FIG_FONT"; $themeTag = Get-Tag $sh "FIG_THEME"
+  $dpiTag = Get-Tag $sh "FIG_DPI"; $trimTag = Get-Tag $sh "FIG_TRIM"; $fontTag = Get-Tag $sh "FIG_FONT"; $themeTag = Get-Tag $sh "FIG_THEME"; $scaleTag = Get-Tag $sh "FIG_TSCALE"
   [pscustomobject]@{
     Figure = Get-Tag $sh "FIG_SRC"
     Font   = $(if ($fontTag) { $fontTag } else { "NA" })
     Dpi    = $(if ($dpiTag) { $dpiTag } else { "$DefaultDpi" })
     Trim   = $(if ($trimTag) { $trimTag } else { "0" })
     Theme  = $(if ($themeTag) { $themeTag } else { "prism" })
+    Scale  = $(if ($scaleTag) { $scaleTag } else { "1" })
     Wmm    = [Math]::Round($sh.Width * 25.4 / 72, 1)
     Hmm    = [Math]::Round($sh.Height * 25.4 / 72, 1)
   }
 }
-function State($spec, $mtime) { "{0}|{1}|{2}|{3}|{4}|{5}x{6}|{7}" -f $spec.Figure, $spec.Font, $spec.Dpi, $spec.Trim, $spec.Theme, $spec.Wmm, $spec.Hmm, $mtime }
+function State($spec, $mtime) {
+  $s = "{0}|{1}|{2}|{3}|{4}|{5}x{6}|{7}" -f $spec.Figure, $spec.Font, $spec.Dpi, $spec.Trim, $spec.Theme, $spec.Wmm, $spec.Hmm, $mtime
+  if ($spec.Scale -ne "1") { $s += "|x$($spec.Scale)" }
+  return $s
+}
 
 function Invoke-Remote([string]$cmd) {
   $out = & ssh -o BatchMode=yes $RemoteHost $cmd
@@ -107,8 +125,8 @@ function Invoke-Remote([string]$cmd) {
   return $out
 }
 function Write-Jobs($items, $path) {
-  $lines = @("id`tfigure`twidth_mm`theight_mm`tfont`tdpi`ttrim_top`ttheme")
-  foreach ($it in $items) { $sp = $it.Spec; $lines += "$($it.Id)`t$($sp.Figure)`t$($sp.Wmm)`t$($sp.Hmm)`t$($sp.Font)`t$($sp.Dpi)`t$($sp.Trim)`t$($sp.Theme)" }
+  $lines = @("id`tfigure`twidth_mm`theight_mm`tfont`tdpi`ttrim_top`ttheme`ttext_scale")
+  foreach ($it in $items) { $sp = $it.Spec; $lines += "$($it.Id)`t$($sp.Figure)`t$($sp.Wmm)`t$($sp.Hmm)`t$($sp.Font)`t$($sp.Dpi)`t$($sp.Trim)`t$($sp.Theme)`t$($sp.Scale)" }
   [IO.File]::WriteAllText($path, ($lines -join "`n") + "`n")
 }
 
@@ -170,7 +188,7 @@ function Sync-Figures($deck, [switch]$ListOnly) {
       $new.Width = $fitW; $new.Height = $fitH
       $new.Left = [single]($boxL + ($boxW - $fitW) / 2); $new.Top = [single]($boxT + ($boxH - $fitH) / 2)
     }
-    $new.LockAspectRatio = 0
+    $new.LockAspectRatio = 0; $new.Visible = $old.Visible   # a hidden figure stays hidden
     foreach ($n in $TagNames) { Set-Tag $new $n (Get-Tag $old $n) }
     Set-Tag $new "FIG_KIND" $r.kind
     $spec = Get-Spec $new
@@ -198,6 +216,7 @@ function Set-SpecTags($sh) {
   if ($Dpi -gt 0) { Set-Tag $sh "FIG_DPI" $Dpi }
   if ($TrimTop -ge 0) { Set-Tag $sh "FIG_TRIM" $TrimTop }
   if ($Theme) { Set-Tag $sh "FIG_THEME" $(if ($Theme -eq "prism") { "" } else { $Theme }) }
+  if (-not [double]::IsNaN($TextScale)) { Set-Tag $sh "FIG_TSCALE" $(if ($TextScale -eq 1) { "" } else { $TextScale.ToString([Globalization.CultureInfo]::InvariantCulture) }) }
 }
 
 $script:Changed = 0
@@ -210,9 +229,9 @@ try {
         $src = Get-Tag $sh "FIG_SRC"
         if ($src -eq "") { Write-Host "$($sh.Name): not linked to a cv3 figure"; continue }
         $sp = Get-Spec $sh
-        Write-Host ("{0}`n  cv3:   {1}/figures/{2}  (drawn from {3})`n  box:   {4} x {5} mm`n  font:  {6}   theme: {7}   dpi: {8}   trim top: {9}" -f `
+        Write-Host ("{0}`n  cv3:   {1}/figures/{2}  (drawn from {3})`n  box:   {4} x {5} mm`n  font:  {6}   text x{10}   theme: {7}   dpi: {8}   trim top: {9}" -f `
           $sh.Name, $RemoteScripts, $src, $(if (Get-Tag $sh "FIG_KIND") { Get-Tag $sh "FIG_KIND" } else { "not drawn yet" }),
-          $sp.Wmm, $sp.Hmm, $(if ($sp.Font -eq "NA") { "figure's own" } else { "$($sp.Font) pt" }), $sp.Theme, $sp.Dpi, $sp.Trim)
+          $sp.Wmm, $sp.Hmm, $(if ($sp.Font -eq "NA") { "figure's own" } else { "$($sp.Font) pt" }), $sp.Theme, $sp.Dpi, $sp.Trim, $sp.Scale)
       }
     }
     "update" { Sync-Figures $deck }
