@@ -27,7 +27,7 @@ Figure paths are relative to cv3 scripts/figures/, without extension.
 param(
   [Parameter(Position = 0)][ValidateSet("update", "add", "tag", "set", "list", "info")][string]$Command = "update",
   [string]$Pptx,
-  [int[]]$Slide,
+  [string[]]$Slide,   # text: figsync.cmd passes "3,7" as one word, which [int[]] would read as 37
   [string]$Figure,
   [double]$Font = [double]::NaN,
   [switch]$NoFont,
@@ -40,6 +40,9 @@ param(
   [switch]$Force
 )
 $ErrorActionPreference = "Stop"
+# -Slide 3,7 / "3,7" / 3 7 -> 3, 7
+$SlideList = [int[]]@($Slide | ForEach-Object { $_ -split "[,;\s]+" } | Where-Object { $_ } | ForEach-Object {
+  if ($_ -notmatch "^\d+$") { throw "-Slide takes slide numbers, e.g. -Slide 3,7 (got '$_')" }; [int]$_ })
 
 # ---- configuration ----
 $RemoteHost = "cv3"
@@ -89,13 +92,13 @@ function Get-Targets($deck) {  # pictures that set/tag change: linked to -From (
   if (-not $From) { return Get-Selected $deck }
   $src = $From -replace "\.(png|svg|rds)$", ""
   $found = @(Get-Tagged $deck.Pres | Where-Object { (Get-Tag $_.Shape "FIG_SRC") -eq $src } | ForEach-Object { $_.Shape })
-  if ($found.Count -eq 0) { throw "No picture linked to $src$(if ($Slide) { " on slide(s) $($Slide -join ',')" })" }
+  if ($found.Count -eq 0) { throw "No picture linked to $src$(if ($SlideList) { " on slide(s) $($SlideList -join ',')" })" }
   return $found
 }
 function Get-Tagged($pres) {
   $out = @()
   foreach ($sl in $pres.Slides) {
-    if ($Slide -and ($Slide -notcontains $sl.SlideIndex)) { continue }
+    if ($SlideList -and ($SlideList -notcontains $sl.SlideIndex)) { continue }
     foreach ($sh in $sl.Shapes) { if ((Get-Tag $sh "FIG_SRC") -ne "") { $out += [pscustomobject]@{ Slide = $sl; Shape = $sh } } }
   }
   return $out
@@ -120,9 +123,14 @@ function State($spec, $mtime) {
 }
 
 function Invoke-Remote([string]$cmd) {
-  $out = & ssh -o BatchMode=yes $RemoteHost $cmd
+  # -n: never read the keyboard (Windows ssh can stay open after the remote command ends while it waits on the
+  # console); no -o ServerAlive: a render can be silent for minutes
+  $out = & ssh -n -o BatchMode=yes -o ConnectTimeout=15 $RemoteHost $cmd
   if ($LASTEXITCODE -ne 0) { throw "ssh $RemoteHost failed: $cmd" }
   return $out
+}
+function Remove-RemoteTemp([string]$remote) {  # a leftover temporary folder is harmless: warn, never fail
+  try { Invoke-Remote "rm -rf $remote" | Out-Null } catch { Write-Warning "could not delete $remote on $RemoteHost (harmless)" }
 }
 function Write-Jobs($items, $path) {
   $lines = @("id`tfigure`twidth_mm`theight_mm`tfont`tdpi`ttrim_top`ttheme`ttext_scale")
@@ -159,15 +167,14 @@ function Sync-Figures($deck, [switch]$ListOnly) {
     } elseif ($stale -and $r.kind -ne "missing") { $todo += $it }
     elseif ($r.kind -eq "missing") { Write-Warning "slide $($it.Slide.SlideIndex): $($it.Spec.Figure) not found on $RemoteHost" }
   }
-  if ($ListOnly) { Invoke-Remote "rm -rf $remote" | Out-Null; return }
-  if ($todo.Count -eq 0) { Write-Host "All $($items.Count) figures up to date"; Invoke-Remote "rm -rf $remote" | Out-Null; return }
+  if ($ListOnly) { Remove-RemoteTemp $remote; return }
+  if ($todo.Count -eq 0) { Write-Host "All $($items.Count) figures up to date"; Remove-RemoteTemp $remote; return }
 
   Write-Host "Rendering $($todo.Count) of $($items.Count) figures on $RemoteHost ..."
   Write-Jobs $todo "$local\jobs.tsv"
   & scp -q "$local\jobs.tsv" "${RemoteHost}:$remote/jobs.tsv"; if ($LASTEXITCODE -ne 0) { throw "scp failed" }
   Invoke-Remote "cd $RemoteScripts && $RemoteR tools/slide_figure.R render $remote/jobs.tsv $remote/out >/dev/null 2>&1; test -f $remote/out/results.tsv" | Out-Null
   & scp -q -r "${RemoteHost}:$remote/out" "$local\"; if ($LASTEXITCODE -ne 0) { throw "scp of the results failed" }
-  Invoke-Remote "rm -rf $remote" | Out-Null
   $results = @{}; foreach ($r in (Import-Csv "$local\out\results.tsv" -Delimiter "`t")) { $results[$r.id] = $r }
 
   foreach ($it in $todo) {
@@ -201,6 +208,7 @@ function Sync-Figures($deck, [switch]$ListOnly) {
     $note = if ($r.kind -eq "rds") { "" } else { "`n        $($r.kind) only ($why): keeps its own shape, so it was fitted inside the $drawn box you drew and its text scales with it. Save an .rds of the plot to make it fill the box." }
     Write-Host ("  slide {0,3}: {1}  {2}x{3} mm{4}" -f $it.SlideIndex, $it.Spec.Figure, $spec.Wmm, $spec.Hmm, $note)
   }
+  Remove-RemoteTemp $remote   # after the swap, so the figures are in place even if this fails
   Remove-Item -Recurse -Force $local
 }
 
@@ -249,13 +257,13 @@ try {
     "add" {
       if (-not $Figure) { throw "add needs -Figure topic/name" }
       $pres = $deck.Pres
-      $sl = if ($Slide) { $pres.Slides.Item($Slide[0]) } else { $deck.App.ActiveWindow.View.Slide }
+      $sl = if ($SlideList) { $pres.Slides.Item($SlideList[0]) } else { $deck.App.ActiveWindow.View.Slide }
       $W = $pres.PageSetup.SlideWidth; $H = $pres.PageSetup.SlideHeight
       $tmp = Join-Path $env:TEMP "figsync_blank.png"; New-BlankPng $tmp
       $sh = $sl.Shapes.AddPicture($tmp, 0, -1, $W * 0.1, $H * 0.15, $W * 0.8, $H * 0.75)
       $sh.LockAspectRatio = 0; $sh.Name = "fig " + ($Figure -replace ".*/", "")
       Set-SpecTags $sh
-      $script:Slide = @($sl.SlideIndex)
+      $script:SlideList = [int[]]@($sl.SlideIndex)
       Sync-Figures $deck
     }
   }

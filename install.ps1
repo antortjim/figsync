@@ -91,7 +91,7 @@ if ($cfgText -match "(?im)^\s*Host\s+(.*\s)?$([regex]::Escape($RemoteHost))(\s|$
 
 # ---- 5. key-based login ----
 Step "Login without password (ssh key)"
-$canLogin = { & ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new $RemoteHost "true" 2>$null; $LASTEXITCODE -eq 0 }
+$canLogin = { & ssh -n -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new $RemoteHost "true" 2>$null; $LASTEXITCODE -eq 0 }
 if (& $canLogin) {
   Ok "ssh $RemoteHost works without a password"
 } else {
@@ -121,10 +121,10 @@ if (-not $RemoteScripts) {
 }
 if (-not $RemoteR) { $RemoteR = Ask "Rscript on $RemoteHost" $(if ($cfg.RemoteR) { $cfg.RemoteR } else { "~/mambaforge/envs/R42/bin/Rscript" }) }
 
-$out = & ssh -o BatchMode=yes $RemoteHost "test -d '$RemoteScripts/figures' && echo FIGURES; test -f '$RemoteScripts/tools/slide_figure.R' && md5sum '$RemoteScripts/tools/slide_figure.R'; command -v inkscape >/dev/null && echo INKSCAPE"
+$out = & ssh -n -o BatchMode=yes $RemoteHost "test -d '$RemoteScripts/figures' && echo FIGURES; test -f '$RemoteScripts/tools/slide_figure.R' && md5sum '$RemoteScripts/tools/slide_figure.R'; command -v inkscape >/dev/null && echo INKSCAPE"
 if ($out -notcontains "FIGURES") {
   if (YesNo "$RemoteScripts/figures does not exist. Create it?") {
-    & ssh -o BatchMode=yes $RemoteHost "mkdir -p '$RemoteScripts/figures'"; Ok "created $RemoteScripts/figures"
+    & ssh -n -o BatchMode=yes $RemoteHost "mkdir -p '$RemoteScripts/figures'"; Ok "created $RemoteScripts/figures"
   } else { Fail "No figures/ folder in $RemoteScripts" }
 } else { Ok "$RemoteScripts/figures" }
 
@@ -135,7 +135,7 @@ if ($remoteMd5 -eq $localMd5) { Ok "tools/slide_figure.R is up to date" }
 else {
   $what = if ($remoteMd5) { "is a different version than this figsync" } else { "is missing" }
   if (YesNo "$RemoteScripts/tools/slide_figure.R $what. Copy this one there?") {
-    & ssh -o BatchMode=yes $RemoteHost "mkdir -p '$RemoteScripts/tools'"
+    & ssh -n -o BatchMode=yes $RemoteHost "mkdir -p '$RemoteScripts/tools'"
     & scp -q $localR "${RemoteHost}:$RemoteScripts/tools/slide_figure.R"
     if ($LASTEXITCODE -ne 0) { Fail "scp of slide_figure.R failed" }
     Ok "copied server/slide_figure.R to $RemoteScripts/tools/"
@@ -144,7 +144,7 @@ else {
 
 # no double quotes in the R code: Windows PowerShell 5.1 mangles them on the way to ssh
 $rCode = "for (p in alist(data.table, ggplot2, patchwork, ggprism, magick)) cat(as.character(p), requireNamespace(as.character(p), quietly = TRUE), fill = TRUE)"
-$pk = & ssh -o BatchMode=yes $RemoteHost "$RemoteR -e '$rCode' 2>&1"
+$pk = & ssh -n -o BatchMode=yes $RemoteHost "$RemoteR -e '$rCode' 2>&1"
 if ($LASTEXITCODE -ne 0 -or -not $pk) { Fail "Could not run $RemoteR on $RemoteHost : $pk" }
 $missing = @($pk | Where-Object { $_ -match "FALSE" } | ForEach-Object { ($_ -split " ")[0] })
 if ($missing.Count) { Warn "R packages missing on ${RemoteHost}: $($missing -join ', ')  (install them in R: install.packages(...))" }
